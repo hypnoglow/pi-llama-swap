@@ -9,6 +9,7 @@ import { buildServerOrigin } from "./url.js";
 export const DEFAULT_CONTEXT_WINDOW = 262_144;
 
 const DEFAULT_MAX_TOKENS = 8192;
+const REQUEST_TIMEOUT_MS = 5_000;
 
 /** Running process entry from GET /running. */
 interface RunningProcess {
@@ -28,6 +29,24 @@ interface LlamaServerProps {
 	default_generation_settings?: {
 		n_ctx?: number;
 	};
+}
+
+/** Fetches JSON with a bounded request duration. */
+async function fetchJson<T>(url: string, headers: Record<string, string>): Promise<T | undefined> {
+	const controller = new AbortController();
+	const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+	try {
+		const response = await fetch(url, { method: "GET", headers, signal: controller.signal });
+		if (!response.ok) {
+			return undefined;
+		}
+		return (await response.json()) as T;
+	} catch {
+		return undefined;
+	} finally {
+		clearTimeout(timeout);
+	}
 }
 
 /**
@@ -146,16 +165,8 @@ export function parseContextFromCmd(cmd: string): number | undefined {
  */
 async function fetchUpstreamContext(proxyUrl: string): Promise<number | undefined> {
 	const url = `${proxyUrl.replace(/\/$/, "")}/props`;
-	try {
-		const response = await fetch(url, { method: "GET", headers: { Accept: "application/json" } });
-		if (!response.ok) {
-			return undefined;
-		}
-		const props = (await response.json()) as LlamaServerProps;
-		return toPositiveInt(props.default_generation_settings?.n_ctx);
-	} catch {
-		return undefined;
-	}
+	const props = await fetchJson<LlamaServerProps>(url, { Accept: "application/json" });
+	return toPositiveInt(props?.default_generation_settings?.n_ctx);
 }
 
 /**
@@ -175,21 +186,8 @@ export async function loadContextFromRunning(
 		headers.Authorization = `Bearer ${apiKey}`;
 	}
 
-	let response: Response;
-	try {
-		response = await fetch(url, { method: "GET", headers });
-	} catch {
-		return result;
-	}
-
-	if (!response.ok) {
-		return result;
-	}
-
-	let payload: RunningResponse;
-	try {
-		payload = (await response.json()) as RunningResponse;
-	} catch {
+	const payload = await fetchJson<RunningResponse>(url, headers);
+	if (!payload) {
 		return result;
 	}
 
