@@ -3,13 +3,14 @@
  */
 
 import type { LlamaSwapConfig, OpenAIModelEntry } from "./types.js";
+import { fetchJson } from "./http.js";
 import { buildServerOrigin } from "./url.js";
+import { isRecord } from "./value.js";
 
 /** Default context when llama-swap APIs do not report one (256K). */
 export const DEFAULT_CONTEXT_WINDOW = 262_144;
 
 const DEFAULT_MAX_TOKENS = 8192;
-const REQUEST_TIMEOUT_MS = 5_000;
 
 /** Running process entry from GET /running. */
 interface RunningProcess {
@@ -29,24 +30,6 @@ interface LlamaServerProps {
 	default_generation_settings?: {
 		n_ctx?: number;
 	};
-}
-
-/** Fetches JSON with a bounded request duration. */
-async function fetchJson<T>(url: string, headers: Record<string, string>): Promise<T | undefined> {
-	const controller = new AbortController();
-	const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-	try {
-		const response = await fetch(url, { method: "GET", headers, signal: controller.signal });
-		if (!response.ok) {
-			return undefined;
-		}
-		return (await response.json()) as T;
-	} catch {
-		return undefined;
-	} finally {
-		clearTimeout(timeout);
-	}
 }
 
 /**
@@ -71,17 +54,17 @@ function toPositiveInt(value: unknown): number | undefined {
  * @returns True or false when declared, otherwise undefined.
  */
 export function extractImageInputFromModelEntry(entry: OpenAIModelEntry): boolean | undefined {
-	const architecture = entry.architecture;
-	if (architecture && typeof architecture === "object") {
-		const inputModalities = (architecture as Record<string, unknown>).input_modalities;
+	const architecture = isRecord(entry.architecture) ? entry.architecture : undefined;
+	if (architecture) {
+		const inputModalities = architecture.input_modalities;
 		if (Array.isArray(inputModalities) && inputModalities.some((item) => typeof item === "string")) {
 			return inputModalities.some((item) => typeof item === "string" && item.toLowerCase() === "image");
 		}
 	}
 
-	const capabilities = entry.capabilities;
-	if (capabilities && typeof capabilities === "object") {
-		const vision = (capabilities as Record<string, unknown>).vision;
+	const capabilities = isRecord(entry.capabilities) ? entry.capabilities : undefined;
+	if (capabilities) {
+		const vision = capabilities.vision;
 		if (typeof vision === "boolean") {
 			return vision;
 		}
@@ -105,11 +88,11 @@ export function extractContextFromModelEntry(entry: OpenAIModelEntry): number | 
 		return topLevel;
 	}
 
-	const meta = entry.meta;
-	if (meta && typeof meta === "object") {
-		const llamaswap = (meta as Record<string, unknown>).llamaswap;
-		if (llamaswap && typeof llamaswap === "object") {
-			const ls = llamaswap as Record<string, unknown>;
+	const meta = isRecord(entry.meta) ? entry.meta : undefined;
+	if (meta) {
+		const llamaswap = isRecord(meta.llamaswap) ? meta.llamaswap : undefined;
+		if (llamaswap) {
+			const ls = llamaswap;
 			const fromLs =
 				toPositiveInt(ls.context_length) ??
 				toPositiveInt(ls.context) ??
@@ -119,15 +102,15 @@ export function extractContextFromModelEntry(entry: OpenAIModelEntry): number | 
 				return fromLs;
 			}
 		}
-		const fromMeta = toPositiveInt((meta as Record<string, unknown>).n_ctx);
+		const fromMeta = toPositiveInt(meta.n_ctx);
 		if (fromMeta) {
 			return fromMeta;
 		}
 	}
 
-	const metadata = entry.metadata;
-	if (metadata && typeof metadata === "object") {
-		const md = metadata as Record<string, unknown>;
+	const metadata = isRecord(entry.metadata) ? entry.metadata : undefined;
+	if (metadata) {
+		const md = metadata;
 		const fromMd = toPositiveInt(md.context_length) ?? toPositiveInt(md.context);
 		if (fromMd) {
 			return fromMd;
@@ -148,13 +131,13 @@ export function extractMaxTokensFromModelEntry(entry: OpenAIModelEntry): number 
 		return top;
 	}
 
-	const meta = entry.meta;
-	if (meta && typeof meta === "object") {
-		const llamaswap = (meta as Record<string, unknown>).llamaswap;
-		if (llamaswap && typeof llamaswap === "object") {
+	const meta = isRecord(entry.meta) ? entry.meta : undefined;
+	if (meta) {
+		const llamaswap = isRecord(meta.llamaswap) ? meta.llamaswap : undefined;
+		if (llamaswap) {
 			const fromLs =
-				toPositiveInt((llamaswap as Record<string, unknown>).output_length) ??
-				toPositiveInt((llamaswap as Record<string, unknown>).max_tokens);
+				toPositiveInt(llamaswap.output_length) ??
+				toPositiveInt(llamaswap.max_tokens);
 			if (fromLs) {
 				return fromLs;
 			}
@@ -190,8 +173,12 @@ export function parseContextFromCmd(cmd: string): number | undefined {
  */
 async function fetchUpstreamContext(proxyUrl: string): Promise<number | undefined> {
 	const url = `${proxyUrl.replace(/\/$/, "")}/props`;
-	const props = await fetchJson<LlamaServerProps>(url, { Accept: "application/json" });
-	return toPositiveInt(props?.default_generation_settings?.n_ctx);
+	try {
+		const props = await fetchJson<LlamaServerProps>(url);
+		return toPositiveInt(props?.default_generation_settings?.n_ctx);
+	} catch {
+		return undefined;
+	}
 }
 
 /**
@@ -206,12 +193,12 @@ export async function loadContextFromRunning(
 ): Promise<Map<string, number>> {
 	const result = new Map<string, number>();
 	const url = `${serverOrigin.replace(/\/$/, "")}/running`;
-	const headers: Record<string, string> = { Accept: "application/json" };
-	if (apiKey) {
-		headers.Authorization = `Bearer ${apiKey}`;
+	let payload: RunningResponse | undefined;
+	try {
+		payload = await fetchJson<RunningResponse>(url, { apiKey });
+	} catch {
+		return result;
 	}
-
-	const payload = await fetchJson<RunningResponse>(url, headers);
 	if (!payload) {
 		return result;
 	}
@@ -248,7 +235,6 @@ export async function loadContextFromRunning(
 export async function buildModelLimits(
 	entries: OpenAIModelEntry[],
 	config: LlamaSwapConfig,
-	overrides?: Record<string, number>,
 ): Promise<{
 	contextByModel: Map<string, number>;
 	maxTokensByModel: Map<string, number>;
@@ -277,13 +263,6 @@ export async function buildModelLimits(
 	const fromRunning = await loadContextFromRunning(serverOrigin, config.apiKey);
 	for (const [id, ctx] of fromRunning) {
 		contextByModel.set(id, ctx);
-	}
-
-	// ponyail: user overrides beat all discovered values
-	if (overrides) {
-		for (const [id, ctx] of Object.entries(overrides)) {
-			contextByModel.set(id, ctx);
-		}
 	}
 
 	return { contextByModel, maxTokensByModel, imageInputByModel };

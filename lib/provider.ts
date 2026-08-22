@@ -39,7 +39,7 @@ export function mapOpenAIModelsToPi(
 		const contextWindow = resolveContextWindow(model.id, contextByModel);
 		const maxTokens = resolveMaxTokens(model.id, maxTokensByModel, contextWindow);
 		const name = typeof model.name === "string" && model.name.length > 0 ? model.name : model.id;
-		const supportsImageInput = imageInputByModel.get(model.id) ?? true;
+		const supportsImageInput = imageInputByModel.get(model.id) ?? false;
 		const reasoningConfig = resolveReasoningModelConfig(model);
 
 		return {
@@ -101,11 +101,7 @@ export async function refreshProvider(
 
 	try {
 		const entries = await fetchModels(baseUrl, config.apiKey);
-		const { contextByModel, maxTokensByModel, imageInputByModel } = await buildModelLimits(
-			entries,
-			config,
-			config.contextOverrides,
-		);
+		const { contextByModel, maxTokensByModel, imageInputByModel } = await buildModelLimits(entries, config);
 		const models = mapOpenAIModelsToPi(entries, contextByModel, maxTokensByModel, imageInputByModel);
 
 		if (hasRegisteredProvider) {

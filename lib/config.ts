@@ -2,12 +2,13 @@
  * Load llama-swap extension configuration from ~/.pi/agent/pi-llama-swap.json.
  */
 
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { defaultConfig, mergeConfig, parsePortArg, parseUrlArg } from "./url.js";
 import type { LlamaSwapConfig } from "./types.js";
+import { isRecord } from "./value.js";
 
 const CONFIG_FILENAME = "pi-llama-swap.json";
 
@@ -24,10 +25,11 @@ export function configPath(): string {
  * @param path - File path to read.
  * @returns Parsed config or null when missing.
  */
-async function readConfigFile(path: string): Promise<Partial<LlamaSwapConfig> | null> {
+async function readConfigFile(path: string): Promise<Record<string, unknown> | null> {
 	try {
 		const raw = await readFile(path, "utf8");
-		return JSON.parse(raw) as Partial<LlamaSwapConfig>;
+		const parsed: unknown = JSON.parse(raw);
+		return isRecord(parsed) ? parsed : {};
 	} catch (err) {
 		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
 			return null;
@@ -41,7 +43,7 @@ async function readConfigFile(path: string): Promise<Partial<LlamaSwapConfig> | 
  * @param raw - Partial config from JSON.
  * @returns Normalized config fragment.
  */
-function normalizeRaw(raw: Partial<LlamaSwapConfig>): Partial<LlamaSwapConfig> {
+function normalizeRaw(raw: Record<string, unknown>): Partial<LlamaSwapConfig> {
 	const out: Partial<LlamaSwapConfig> = {};
 	if (typeof raw.origin === "string" && raw.origin.trim()) {
 		out.origin = raw.origin.trim();
@@ -54,17 +56,6 @@ function normalizeRaw(raw: Partial<LlamaSwapConfig>): Partial<LlamaSwapConfig> {
 	}
 	if (typeof raw.apiKey === "string" && raw.apiKey.length > 0) {
 		out.apiKey = raw.apiKey;
-	}
-	if (raw.contextOverrides && typeof raw.contextOverrides === "object") {
-		const overrides: Record<string, number> = {};
-		for (const [model, size] of Object.entries(raw.contextOverrides)) {
-			if (typeof size === "number" && Number.isInteger(size) && size > 0) {
-				overrides[model] = size;
-			}
-		}
-		if (Object.keys(overrides).length > 0) {
-			out.contextOverrides = overrides;
-		}
 	}
 	return out;
 }
@@ -113,30 +104,4 @@ export async function loadConfig(): Promise<LlamaSwapConfig> {
 	}
 
 	return applyEnvOverrides(config);
-}
-
-/**
- * Updates the context-overrides map for a model in the config file.
- * @param model - Model id to set or clear.
- * @param ctxSize - Context size in tokens, or undefined to remove the override.
- */
-export async function saveContextOverride(model: string, ctxSize: number | undefined): Promise<void> {
-	const path = configPath();
-	let current: Record<string, unknown> = {};
-	try {
-		const raw = await readFile(path, "utf8");
-		current = JSON.parse(raw) as Record<string, unknown>;
-	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-	}
-
-	const overrides = (current.contextOverrides as Record<string, number> | undefined) ?? {};
-	if (ctxSize === undefined) {
-		delete overrides[model];
-	} else {
-		overrides[model] = ctxSize;
-	}
-
-	current.contextOverrides = overrides;
-	await writeFile(path, JSON.stringify(current, null, 2), "utf8");
 }

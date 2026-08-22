@@ -3,8 +3,7 @@
  */
 
 import type { OpenAIModelEntry, OpenAIModelsListResponse } from "./types.js";
-
-const REQUEST_TIMEOUT_MS = 5_000;
+import { fetchJson, LlamaSwapHttpError } from "./http.js";
 
 /** Error thrown when llama-swap API request fails. */
 export class LlamaSwapClientError extends Error {
@@ -36,58 +35,34 @@ export async function fetchModels(
 	signal?: AbortSignal,
 ): Promise<OpenAIModelEntry[]> {
 	const url = `${baseUrl.replace(/\/$/, "")}/models`;
-	const headers: Record<string, string> = {
-		Accept: "application/json",
-	};
-
-	if (apiKey) {
-		headers.Authorization = `Bearer ${apiKey}`;
-	}
-
-	const controller = new AbortController();
-	const abort = () => controller.abort();
-	if (signal?.aborted) {
-		abort();
-	} else {
-		signal?.addEventListener("abort", abort, { once: true });
-	}
-	const timeout = setTimeout(abort, REQUEST_TIMEOUT_MS);
 
 	try {
-		let response: Response;
-		try {
-			response = await fetch(url, { method: "GET", headers, signal: controller.signal });
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
-			throw new LlamaSwapClientError(`Cannot reach llama-swap at ${url}: ${msg}`);
-		}
+		const payload = await fetchJson<OpenAIModelsListResponse>(url, { apiKey, signal });
 
-		if (!response.ok) {
-			const body = await response.text().catch(() => "");
-			const hint =
-				response.status === 401
-					? " Set API key via /llama-swap-api-key or LLAMA_SWAP_API_KEY."
-					: "";
-			throw new LlamaSwapClientError(
-				`llama-swap returned ${response.status} ${response.statusText}${body ? `: ${body.slice(0, 200)}` : ""}${hint}`,
-				response.status,
-			);
-		}
-
-		let payload: OpenAIModelsListResponse;
-		try {
-			payload = (await response.json()) as OpenAIModelsListResponse;
-		} catch {
-			throw new LlamaSwapClientError("Invalid JSON from llama-swap /v1/models");
-		}
-
-		if (!Array.isArray(payload.data)) {
+		if (!payload || !Array.isArray(payload.data)) {
 			throw new LlamaSwapClientError("Unexpected /v1/models response: missing data array");
 		}
 
 		return payload.data;
-	} finally {
-		clearTimeout(timeout);
-		signal?.removeEventListener("abort", abort);
+	} catch (err) {
+		if (err instanceof LlamaSwapClientError) throw err;
+		if (err instanceof LlamaSwapHttpError) {
+			if (err.kind === "response") {
+				const hint =
+					err.status === 401
+						? " Set apiKey in ~/.pi/agent/pi-llama-swap.json or LLAMA_SWAP_API_KEY."
+						: "";
+				throw new LlamaSwapClientError(
+					`llama-swap returned ${err.status} ${err.statusText}${err.body ? `: ${err.body.slice(0, 200)}` : ""}${hint}`,
+					err.status,
+				);
+			}
+			if (err.kind === "json") {
+				throw new LlamaSwapClientError("Invalid JSON from llama-swap /v1/models");
+			}
+			throw new LlamaSwapClientError(`Cannot reach llama-swap at ${url}: ${err.message}`);
+		}
+		const msg = err instanceof Error ? err.message : String(err);
+		throw new LlamaSwapClientError(`Cannot reach llama-swap at ${url}: ${msg}`);
 	}
 }

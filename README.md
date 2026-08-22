@@ -1,90 +1,251 @@
 # pi-llama-swap
 
-Pi coding agent extension that registers a **llama-swap** provider and discovers models from a running [llama-swap](https://github.com/mostlygeek/llama-swap) instance.
+`pi-llama-swap` is a [Pi](https://pi.dev) extension that exposes a running [llama-swap](https://github.com/mostlygeek/llama-swap) instance as a dynamic Pi provider.
 
-## What it does
+It discovers the models advertised by llama-swap, maps their capabilities to Pi, and sends chat requests through the OpenAI-compatible Chat Completions API. llama-swap remains responsible for starting, stopping, and swapping the underlying inference servers.
 
-- Injects provider `llama-swap` with models from `GET /v1/models`
-- Resolves per-model context from llama-swap APIs (`/v1/models`, `/running`) with 256K default — see [Context window](#context-window-per-model)
-- Reads image-input support from llama-swap `/v1/models` capabilities without loading models
-- Reads optional reasoning capabilities from llama-swap model metadata
-- Uses OpenAI Chat Completions API (`openai-completions`) for streaming
-- Reads optional config from `~/.pi/agent/pi-llama-swap.json` to override defaults
+This is a substantially reworked fork of [danielmeneses/pi-llama-swap](https://github.com/danielmeneses/pi-llama-swap). See [project status](#status) for the differences from the upstream project and credits.
+
+## Table of Contents
+
+- [Features](#features)
+- [How it works](#how-it-works)
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+  - [Configure llama-swap](#1-configure-llama-swap)
+  - [Load the extension in Pi](#2-load-the-extension-in-pi)
+  - [Select a model](#3-select-a-model)
+- [Configuration](#configuration)
+  - [Defaults](#defaults)
+  - [Config file](#config-file)
+  - [Environment variables](#environment-variables)
+  - [Authentication](#authentication)
+- [Model setup](#model-setup)
+  - [Context](#context)
+  - [Capabilities](#capabilities)
+    - [Image input](#image-input)
+    - [Reasoning](#reasoning)
+- [Troubleshooting](#troubleshooting)
+- [Development](#development)
+- [Status](#status)
+- [License](#license)
+
+## Features
+
+- **Dynamic model discovery** — Lists the models exposed by llama-swap and makes them available through Pi's `llama-swap` provider.
+- **OpenAI-compatible chat** — Sends Pi chat requests through llama-swap's `openai-completions` API, including streaming responses.
+- **Capability mapping** — Maps llama-swap metadata to Pi model settings such as context window, maximum output tokens, and image input.
+- **Runtime context detection** — Reads the actual context size of running upstream servers through `/running` and `/props`, with safe fallbacks when metadata is unavailable.
+- **Vision model support** — Recognizes text and image input modalities advertised by llama-swap.
+- **Reasoning controls** — Supports opt-in Qwen3.8 reasoning metadata and exposes the declared reasoning levels in Pi.
+- **Flexible configuration** — Supports default settings, a user config file, and environment variable overrides for remote servers and API keys.
+
+The extension does not download models, start llama-swap, or manage llama-swap's YAML configuration. llama-swap remains responsible for model routing and for starting, stopping, and swapping upstream inference servers.
+
+## How it works
+
+The three components have separate responsibilities:
+
+1. llama-swap maps a model ID to a command and starts the upstream server on demand.
+2. This extension reads llama-swap's model catalog and registers those models with Pi.
+3. Pi sends `POST /v1/chat/completions` to llama-swap with the selected model ID.
+
+The normal data flow is:
+
+```mermaid
+flowchart TD
+    Pi[Pi]
+    Extension[pi-llama-swap extension]
+    Swap[llama-swap]
+    Upstream[selected upstream model]
+
+    Pi -->|loads extension| Extension
+    Extension -->|GET /v1/models<br/>GET /running| Swap
+    Swap -->|model list and runtime metadata| Extension
+    Pi -->|POST /v1/chat/completions| Swap
+    Swap -->|starts and routes| Upstream
+    Upstream -->|response stream| Swap
+    Swap -->|response stream| Pi
+```
+
+In Pi, a discovered model is selected as `llama-swap/<model-id>` through `/model` or the `--model` option.
 
 ## Requirements
 
-- [pi](https://github.com/badlogic/pi-mono) coding agent (`@earendil-works/pi-coding-agent`)
-- [llama-swap](https://github.com/mostlygeek/llama-swap) running and reachable
-- Node.js 22.19+
+- Pi with TypeScript extension and package support.
+- Node.js 22.19 or newer.
+- A reachable llama-swap server.
+- An OpenAI-compatible upstream server for each model configured in llama-swap, such as `llama-server`.
 
 ## Quick start
 
-```bash
-# Terminal 1: start llama-swap (example)
-llama-swap --config ~/llama-swap/config.yaml --listen 127.0.0.1:8080
+### 1. Configure llama-swap
 
-# Terminal 2: load extension
-cd /path/to/pi-llama-swap
+Create a `config.yaml`. This example uses the Qwen3.8 27B Q4_K_M thinking profile; adjust the quantization and runtime flags for your hardware.
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mostlygeek/llama-swap/main/config-schema.json
+
+models:
+  "Qwen3.8 27B Q4_K_M - Thinking":
+    macros:
+      ctx_size: 262144
+    capabilities:
+      in: [text, image]
+      tools: true
+      context: ${ctx_size}
+    metadata:
+      output_length: 131072
+      reasoning:
+        format: qwen3.8
+        levels: [low, medium, xhigh]
+    cmd: |
+      llama-server
+      --port ${PORT}
+      -hf unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M
+      --ctx-size ${ctx_size}
+      --flash-attn on
+      --cache-type-k q8_0
+      --cache-type-v q8_0
+```
+
+`capabilities.context` tells clients the supported context window before the model is loaded. Keep it consistent with `--ctx-size` when possible. The official [llama-swap configuration reference](https://github.com/mostlygeek/llama-swap/blob/main/docs/configuration.md) contains the complete schema and examples for groups, aliases, filters, profiles, and other features.
+
+Start llama-swap on a local address:
+
+```bash
+llama-swap --config ~/llama-swap/config.yaml --listen 127.0.0.1:8080
+```
+
+Check the two endpoints used by this extension:
+
+```bash
+curl --fail http://127.0.0.1:8080/v1/models
+curl --fail http://127.0.0.1:8080/running
+```
+
+The first command must return a JSON object with a `data` array containing `Qwen3.8 27B Q4_K_M - Thinking`.
+
+### 2. Load the extension in Pi
+
+For a persistent installation from Git (recommended):
+
+```bash
+pi install git:github.com/hypnoglow/pi-llama-swap
+pi
+```
+
+For a checkout, load it for one Pi run:
+
+```bash
+git clone https://github.com/hypnoglow/pi-llama-swap.git
+cd pi-llama-swap
+npm install
 pi -e .
 ```
 
-In pi: `/model` → pick `llama-swap/your-model-id`.
+Pi packages run with the same system permissions as Pi itself. Install only a source you trust. See Pi's [package documentation](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md) for project-local installs, pinned refs, updates, and package filtering.
 
-### Commands
+### 3. Select a model
 
-| Command | Args | Description |
-|---------|------|-------------|
-| `/llama-swap-set-context-length` | `<number>` or `auto` | Override context window for the current model (`auto` removes override and uses auto-detection) |
+Inside Pi, run `/model` and select the model under the `llama-swap` provider. The first request for an unloaded model can take longer because llama-swap starts the upstream process before forwarding the request.
 
-Verify from CLI:
+For a non-interactive check from a checkout:
 
 ```bash
 pi -e . --list-models | grep llama-swap
-curl http://127.0.0.1:8080/v1/models
 ```
 
 ## Configuration
 
 ### Defaults
 
+The extension works without an extension config file when llama-swap listens at the default endpoint.
+
 | Setting | Default |
 |---------|---------|
 | Origin | `http://127.0.0.1` |
 | Port | `8080` |
-| Base URL | `http://127.0.0.1:8080/v1` |
-
-No config file needed when llama-swap runs on the defaults above.
+| API base path | `/v1` |
+| API base URL | `http://127.0.0.1:8080/v1` |
 
 ### Config file
 
-Create `~/.pi/agent/pi-llama-swap.json` to override defaults:
+Create `~/.pi/agent/pi-llama-swap.json` when the server uses a different address, a custom API path, or authentication:
 
 ```json
 {
-  "origin": "http://127.0.0.1",
+  "origin": "http://192.168.1.20",
   "port": 8080,
-  "apiKey": "optional-key",
-  "contextOverrides": {
-    "my-model": 32768
-  }
+  "basePath": "/v1",
+  "apiKey": "sk-example"
 }
 ```
 
 | Field | Description |
 |-------|-------------|
-| `origin` | Scheme + host (e.g. `http://192.168.1.10`) |
-| `port` | TCP port (1–65535) |
-| `basePath` | API path prefix (default `/v1`; normalized to end with `/v1`) |
-| `apiKey` | Bearer token when llama-swap uses `apiKeys` |
-| `contextOverrides` | Per-model context overrides (model id → tokens). Use `/llama-swap-set-context-length` instead of editing manually. |
+| `origin` | Scheme and host, for example `http://127.0.0.1` or `http://192.168.1.20`. |
+| `port` | TCP port from `1` to `65535`. |
+| `basePath` | API path prefix. The extension normalizes it to end in `/v1`; the default is `/v1`. |
+| `apiKey` | Bearer token sent to llama-swap when authentication is enabled. |
 
-Load order: **defaults → `~/.pi/agent/pi-llama-swap.json` → environment variables**.
+Configuration is resolved in this order:
 
-### Context window (per model)
+```text
+defaults -> ~/.pi/agent/pi-llama-swap.json -> environment variables
+```
 
-Context size is auto-detected from llama-swap's `/v1/models` and `/running` endpoints at startup, with a default of **256K** when nothing reports a value. User overrides set via `/llama-swap-set-context-length` take precedence over all auto-detected values.
+The file is read when the extension starts. Restart Pi or reload the extension after changing connection settings manually.
 
-For immediate discovery before a model is loaded, declare the context in the llama-swap model capabilities. A model-level macro keeps the server command and advertised value in sync:
+### Environment variables
+
+Environment variables have the highest precedence:
+
+| Variable | Description |
+|----------|-------------|
+| `LLAMA_SWAP_URL` | Origin URL with an optional port and path, for example `http://192.168.1.20:8080/v1`. |
+| `LLAMA_SWAP_PORT` | Port override applied after `LLAMA_SWAP_URL`. |
+| `LLAMA_SWAP_API_KEY` | API key override. |
+
+Example:
+
+```bash
+export LLAMA_SWAP_URL=http://127.0.0.1:8080/v1
+export LLAMA_SWAP_API_KEY=sk-example
+pi -e /path/to/pi-llama-swap
+```
+
+### Authentication
+
+If llama-swap has no `apiKeys`, keep it bound to localhost unless you intentionally protect it elsewhere. If it uses API keys, configure the same key in the extension:
+
+```yaml
+# llama-swap config.yaml
+apiKeys:
+  - sk-example
+```
+
+```json
+{
+  "apiKey": "sk-example"
+}
+```
+
+Or use `LLAMA_SWAP_API_KEY`. The key is sent as `Authorization: Bearer <key>` for model discovery and requests. A 401 during discovery means Pi cannot populate the model list until the real key is configured.
+
+Keep the config file private when it contains a key:
+
+```bash
+chmod 600 ~/.pi/agent/pi-llama-swap.json
+```
+
+When llama-swap does not require authentication, the extension uses a local placeholder internally so Pi can keep the discovered models available. The placeholder is not a substitute for a configured llama-swap API key.
+
+## Model setup
+
+### Context
+
+Configure the context in llama-swap's model entry, not in the Pi extension. Set the same value in `capabilities.context` and the upstream server's `--ctx-size` option. A macro keeps the two settings synchronized:
 
 ```yaml
 models:
@@ -93,40 +254,60 @@ models:
       ctx_size: 32768
     capabilities:
       context: ${ctx_size}
+    metadata:
+      output_length: 8192
     cmd: |
       llama-server
       --port ${PORT}
-      --model /path/to/model.gguf
+      --model /models/my-model.gguf
       --ctx-size ${ctx_size}
 ```
 
-llama-swap exposes this value as `context_length` in `/v1/models`, so the extension can use it without starting the model. For already-running models, `/running` and the upstream `/props` endpoint provide the actual `n_ctx` as a fallback.
+`capabilities.context` lets Pi advertise the correct context before the model is loaded. `--ctx-size` sets the actual llama-server context. Once a model is running, the extension may read its runtime context from llama-swap, but it never changes that value. If no context is reported, the fallback is `262144` tokens (256K), so set an explicit value for models with a smaller context.
 
-### Image input
+When present, `metadata.output_length` configures Pi's maximum output tokens. Otherwise the extension uses a safe fallback based on the resolved context.
 
-Recent llama-swap versions can advertise input modalities for unloaded models:
+### Capabilities
+
+#### Image input
+
+For an unloaded vision model, declare its input modalities in llama-swap:
 
 ```yaml
 models:
-  my-vision-model:
+  "Qwen3.8 27B Q4_K_M - Thinking":
     capabilities:
       in: [text, image]
-      out: [text]
-    cmd: llama-server --port ${PORT} --model /path/to/model.gguf
+      tools: true
+      context: 262144
+    cmd: |
+      llama-server
+      --port ${PORT}
+      -hf unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M
+      --ctx-size 262144
 ```
 
-The extension reads `architecture.input_modalities` from `/v1/models`. Explicit `[text]` models are registered as text-only, while `[text, image]` models accept images. When capabilities are absent, image input remains enabled for compatibility with older llama-swap configurations.
+llama-swap exposes this as `architecture.input_modalities` in `/v1/models`, which the extension maps to Pi's `input` field. An explicit `in: [text]` declaration makes the Pi model text-only. Models without an explicit image capability are treated as text-only.
 
-### Reasoning
+#### Reasoning
 
-Reasoning support is opt-in. Add capability metadata to a configured Thinking model and keep sampling profiles in llama-swap filters:
+Reasoning support has been tested with Qwen3.8. Keep sampling profiles in llama-swap and declare the thinking model's capability:
 
 ```yaml
 includeAliasesInList: true
 
 models:
   "Qwen3.8 27B Q4_K_M - Thinking":
+    macros:
+      ctx_size: 262144
+    capabilities:
+      in:
+        - text
+        - image
+      tools: true
+      context: ${ctx_size}
     metadata:
+      output_length: 131072
       reasoning:
         format: qwen3.8
         levels: [low, medium, xhigh]
@@ -149,61 +330,85 @@ models:
           chat_template_kwargs:
             enable_thinking: false
             preserve_thinking: true
+    cmd: |
+      llama-server
+      --port ${PORT}
+      -hf unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M
+      --ctx-size ${ctx_size}
+      --flash-attn on
+      --cache-type-k q8_0
+      --cache-type-v q8_0
 ```
 
-The configured model is registered in Pi with the declared reasoning levels. Aliases remain non-reasoning request profiles, so selecting Instruct disables Pi thinking controls while llama-swap applies its Instruct parameters. Selecting Thinking exposes only `low`, `medium`, and `xhigh`; Pi sends the selected effort through Qwen3.8's chat-template kwargs.
+`includeAliasesInList: true` is needed if the generated alias should appear in Pi's model picker. The base model is registered with Pi reasoning controls for the declared levels. The `Qwen3.8 27B Q4_K_M - Instruct` alias remains a non-reasoning Pi model, while llama-swap applies its alias-specific request parameters. Unknown formats, malformed level lists, missing metadata, and aliases are treated as non-reasoning.
 
-The extension never stores or changes sampling parameters. Unknown formats, malformed levels, missing metadata, and alias entries remain non-reasoning.
-
-```bash
-# Restrict permissions when storing API keys
-chmod 600 ~/.pi/agent/pi-llama-swap.json
-```
-
-### Environment variables
-
-Optional runtime overrides (highest precedence):
-
-| Variable | Purpose |
-|----------|---------|
-| `LLAMA_SWAP_URL` | Origin URL (scheme + host, optional port/path) |
-| `LLAMA_SWAP_PORT` | Port override |
-| `LLAMA_SWAP_API_KEY` | API key override |
-
-## Auth
-
-If llama-swap uses `apiKeys` in its config, set `"apiKey"` in `pi-llama-swap.json` or `LLAMA_SWAP_API_KEY`.
-
-Without a key, extension uses placeholder `local-no-auth` so models appear in `/model`. Pi may send `Authorization: Bearer local-no-auth`; most unsecured local installs ignore it.
+The extension only maps reasoning metadata and does not store, invent, or modify sampling parameters.
 
 ## Troubleshooting
 
-| Symptom | What to try |
-|---------|-------------|
-| `Cannot reach llama-swap` | Start llama-swap; check `origin`/`port` in config file |
-| HTTP 401 | Set `apiKey` in config or `LLAMA_SWAP_API_KEY` |
-| 0 models | Ensure models in llama-swap config; `curl http://127.0.0.1:8080/v1/models` |
-| Extension loads but chat fails | Confirm model id; first request may load model (slow) |
-| Config ignored | File must be `~/.pi/agent/pi-llama-swap.json`; restart pi after edits |
+Start here:
 
-## Project layout
+```bash
+curl --fail --silent http://127.0.0.1:8080/v1/models | jq .
+curl --fail --silent http://127.0.0.1:8080/running | jq .
+pi -e /path/to/pi-llama-swap --list-models
+```
 
+**Why can't the extension reach llama-swap?**
+
+Confirm that llama-swap is running, then check `origin`, `port`, and `basePath`. Test the exact URL with `curl`.
+
+**Why do I get HTTP 401 during startup?**
+
+Set `apiKey` in `~/.pi/agent/pi-llama-swap.json` or `LLAMA_SWAP_API_KEY`. It must match one of llama-swap's `apiKeys`.
+
+**Why does the provider have zero models?**
+
+Run `curl http://127.0.0.1:8080/v1/models` and verify that `data` is a non-empty array. Check llama-swap's YAML and logs.
+
+**Why is a model missing from `/model`?**
+
+Use the exact ID returned by `/v1/models`. For aliases, enable `includeAliasesInList: true`. Restart Pi after changing the catalog.
+
+**Why does chat start slowly?**
+
+This is expected for an unloaded model: llama-swap starts the configured upstream before forwarding the first request.
+
+**Why is image input unavailable?**
+
+Add `capabilities.in: [text, image]` and confirm that `/v1/models` contains `architecture.input_modalities` with `image`.
+
+**Why is the context size wrong?**
+
+Set `capabilities.context` in llama-swap and keep it consistent with `--ctx-size`. Restart Pi after changing the catalog.
+
+## Development
+
+```bash
+npm install
+npm test
+npm run check
 ```
-pi-llama-swap/
-├── index.ts          # Extension entry
-├── lib/
-│   ├── config.ts     # Load ~/.pi/agent/pi-llama-swap.json
-│   ├── url.ts        # URL building
-│   ├── client.ts     # GET /v1/models
-│   ├── context.ts    # Context window from llama-swap APIs
-│   ├── reasoning.ts  # Reasoning capability mapping
-│   ├── provider.ts   # registerProvider
-│   └── types.ts
-├── package.json
-├── test/
-└── README.md
-```
+
+## Status
+
+This project is a fork of [danielmeneses/pi-llama-swap](https://github.com/danielmeneses/pi-llama-swap). Many thanks to
+Daniel Meneses for creating the original extension and providing a clean foundation for Pi and llama-swap integration.
+Thanks also to the upstream contributors who helped improve the original project.
+
+The original purpose remains the same: discover models from a running llama-swap instance and expose them through Pi.
+Here is a list of the major differences from the upstream project:
+
+- **Added:** Qwen3.8 reasoning support with tested `low`, `medium`, and `xhigh` levels, including separate non-reasoning aliases.
+- **Added:** Explicit image-input capability discovery from llama-swap model metadata.
+- **Added:** Bounded discovery requests with a shared JSON transport, authentication headers, timeout handling, and clearer HTTP/JSON errors.
+- **Added:** Stricter configuration parsing and normalization for config-file and environment-variable values.
+- **Added:** Focused tests for reasoning metadata and the shared HTTP transport.
+- **Added:** A substantially expanded README covering installation, llama-swap configuration, model setup, authentication, and troubleshooting.
+- **Removed:** `/llama-swap-set-context-length` and persisted `contextOverrides`. Context is now configured in llama-swap with `capabilities.context` and the upstream server's `--ctx-size`; the extension treats the server as authoritative.
+- **Changed:** The image-input default is now explicit: models without a declared image capability are registered as text-only.
+- **Refactored:** The extension's discovery HTTP logic was consolidated without changing the chat request path managed by Pi's provider API.
 
 ## License
 
-MIT (see repository if published).
+Apache-2.0. See [LICENSE](./LICENSE).
