@@ -6,6 +6,7 @@ import type { ExtensionAPI, ProviderModelConfig } from "@earendil-works/pi-codin
 
 import { buildModelLimits, resolveContextWindow, resolveMaxTokens } from "./context.js";
 import { fetchModels, LlamaSwapClientError } from "./client.js";
+import { resolveReasoningModelConfig } from "./reasoning.js";
 import { buildBaseUrl } from "./url.js";
 import type { LlamaSwapConfig, OpenAIModelEntry, RefreshResult } from "./types.js";
 
@@ -39,11 +40,12 @@ export function mapOpenAIModelsToPi(
 		const maxTokens = resolveMaxTokens(model.id, maxTokensByModel, contextWindow);
 		const name = typeof model.name === "string" && model.name.length > 0 ? model.name : model.id;
 		const supportsImageInput = imageInputByModel.get(model.id) ?? true;
+		const reasoningConfig = resolveReasoningModelConfig(model);
 
 		return {
 			id: model.id,
 			name,
-			reasoning: false,
+			...(reasoningConfig ?? { reasoning: false }),
 			input: (supportsImageInput ? ["text", "image"] : ["text"]) as ("text" | "image")[],
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 			contextWindow,

@@ -4,7 +4,8 @@
   "description": "Pi extension: llama-swap provider with dynamic model discovery",
   "type": "module",
   "scripts": {
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "test": "node --test --experimental-strip-types test/*.test.ts"
   },
   "pi": {
     "extensions": [
@@ -12,11 +13,14 @@
     ]
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "^0.78.0",
+    "@earendil-works/pi-coding-agent": "^0.84.2",
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0"
   },
   "main": "index.ts",
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "directories": {
     "lib": "lib"
   },

@@ -1,0 +1,80 @@
+/**
+ * Reasoning capability mapping from llama-swap model metadata to Pi.
+ */
+
+import type { ProviderModelConfig } from "@earendil-works/pi-coding-agent";
+
+import type { OpenAIModelEntry } from "./types.js";
+
+const QWEN38_FORMAT = "qwen3.8";
+const QWEN38_LEVELS = ["low", "medium", "xhigh"] as const;
+
+type Qwen38Level = (typeof QWEN38_LEVELS)[number];
+type ReasoningModelConfig = Pick<ProviderModelConfig, "reasoning" | "thinkingLevelMap" | "compat">;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function getLlamaSwapMetadata(entry: OpenAIModelEntry): Record<string, unknown> | undefined {
+	if (!isRecord(entry.meta) || !isRecord(entry.meta.llamaswap)) return undefined;
+	return entry.meta.llamaswap;
+}
+
+function getReasoningMetadata(entry: OpenAIModelEntry): Record<string, unknown> | undefined {
+	const llamaSwapMetadata = getLlamaSwapMetadata(entry);
+	const value = llamaSwapMetadata?.reasoning ?? entry.reasoning;
+	return isRecord(value) ? value : undefined;
+}
+
+function parseQwen38Levels(value: unknown): Set<Qwen38Level> | undefined {
+	if (!Array.isArray(value) || value.length === 0) return undefined;
+
+	const levels = new Set<Qwen38Level>();
+	for (const level of value) {
+		if (typeof level !== "string" || !QWEN38_LEVELS.includes(level as Qwen38Level)) {
+			return undefined;
+		}
+		levels.add(level as Qwen38Level);
+	}
+
+	return levels;
+}
+
+/**
+ * Builds Pi reasoning settings for a configured llama-swap model.
+ * Aliases remain non-reasoning request profiles and keep their behavior in llama-swap filters.
+ * @param entry - Model entry returned by llama-swap GET /v1/models.
+ * @returns Pi reasoning settings, or undefined when the capability is absent or invalid.
+ */
+export function resolveReasoningModelConfig(entry: OpenAIModelEntry): ReasoningModelConfig | undefined {
+	const llamaSwapMetadata = getLlamaSwapMetadata(entry);
+	if (llamaSwapMetadata?.type !== "model") return undefined;
+
+	const reasoning = getReasoningMetadata(entry);
+	if (reasoning?.format !== QWEN38_FORMAT) return undefined;
+
+	const levels = parseQwen38Levels(reasoning.levels);
+	if (!levels) return undefined;
+
+	return {
+		reasoning: true,
+		thinkingLevelMap: {
+			off: null,
+			minimal: null,
+			low: levels.has("low") ? "low" : null,
+			medium: levels.has("medium") ? "medium" : null,
+			high: null,
+			xhigh: levels.has("xhigh") ? "xhigh" : null,
+			max: null,
+		},
+		compat: {
+			thinkingFormat: "chat-template",
+			chatTemplateKwargs: {
+				enable_thinking: { $var: "thinking.enabled" },
+				reasoning_effort: { $var: "thinking.effort", omitWhenOff: true },
+				preserve_thinking: true,
+			},
+		},
+	};
+}

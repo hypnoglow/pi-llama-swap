@@ -7,6 +7,7 @@ Pi coding agent extension that registers a **llama-swap** provider and discovers
 - Injects provider `llama-swap` with models from `GET /v1/models`
 - Resolves per-model context from llama-swap APIs (`/v1/models`, `/running`) with 256K default — see [Context window](#context-window-per-model)
 - Reads image-input support from llama-swap `/v1/models` capabilities without loading models
+- Reads optional reasoning capabilities from llama-swap model metadata
 - Uses OpenAI Chat Completions API (`openai-completions`) for streaming
 - Reads optional config from `~/.pi/agent/pi-llama-swap.json` to override defaults
 
@@ -14,7 +15,7 @@ Pi coding agent extension that registers a **llama-swap** provider and discovers
 
 - [pi](https://github.com/badlogic/pi-mono) coding agent (`@earendil-works/pi-coding-agent`)
 - [llama-swap](https://github.com/mostlygeek/llama-swap) running and reachable
-- Node.js 18+ (for `fetch`)
+- Node.js 22.19+
 
 ## Quick start
 
@@ -116,6 +117,44 @@ models:
 
 The extension reads `architecture.input_modalities` from `/v1/models`. Explicit `[text]` models are registered as text-only, while `[text, image]` models accept images. When capabilities are absent, image input remains enabled for compatibility with older llama-swap configurations.
 
+### Reasoning
+
+Reasoning support is opt-in. Add capability metadata to a configured Thinking model and keep sampling profiles in llama-swap filters:
+
+```yaml
+includeAliasesInList: true
+
+models:
+  "Qwen3.8 27B Q4_K_M - Thinking":
+    metadata:
+      reasoning:
+        format: qwen3.8
+        levels: [low, medium, xhigh]
+    filters:
+      setParamsByID:
+        "${MODEL_ID}":
+          temperature: 1.0
+          top_k: 20
+          top_p: 0.95
+          min_p: 0.0
+          presence_penalty: 0.0
+          repeat_penalty: 1.0
+        "Qwen3.8 27B Q4_K_M - Instruct":
+          temperature: 0.7
+          top_k: 20
+          top_p: 0.8
+          min_p: 0.0
+          presence_penalty: 1.5
+          repeat_penalty: 1.0
+          chat_template_kwargs:
+            enable_thinking: false
+            preserve_thinking: true
+```
+
+The configured model is registered in Pi with the declared reasoning levels. Aliases remain non-reasoning request profiles, so selecting Instruct disables Pi thinking controls while llama-swap applies its Instruct parameters. Selecting Thinking exposes only `low`, `medium`, and `xhigh`; Pi sends the selected effort through Qwen3.8's chat-template kwargs.
+
+The extension never stores or changes sampling parameters. Unknown formats, malformed levels, missing metadata, and alias entries remain non-reasoning.
+
 ```bash
 # Restrict permissions when storing API keys
 chmod 600 ~/.pi/agent/pi-llama-swap.json
@@ -157,9 +196,11 @@ pi-llama-swap/
 │   ├── url.ts        # URL building
 │   ├── client.ts     # GET /v1/models
 │   ├── context.ts    # Context window from llama-swap APIs
+│   ├── reasoning.ts  # Reasoning capability mapping
 │   ├── provider.ts   # registerProvider
 │   └── types.ts
 ├── package.json
+├── test/
 └── README.md
 ```
 
