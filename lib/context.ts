@@ -66,6 +66,31 @@ function toPositiveInt(value: unknown): number | undefined {
 }
 
 /**
+ * Extracts explicit image-input support from a /v1/models entry.
+ * @param entry - Model object from llama-swap.
+ * @returns True or false when declared, otherwise undefined.
+ */
+export function extractImageInputFromModelEntry(entry: OpenAIModelEntry): boolean | undefined {
+	const architecture = entry.architecture;
+	if (architecture && typeof architecture === "object") {
+		const inputModalities = (architecture as Record<string, unknown>).input_modalities;
+		if (Array.isArray(inputModalities) && inputModalities.some((item) => typeof item === "string")) {
+			return inputModalities.some((item) => typeof item === "string" && item.toLowerCase() === "image");
+		}
+	}
+
+	const capabilities = entry.capabilities;
+	if (capabilities && typeof capabilities === "object") {
+		const vision = (capabilities as Record<string, unknown>).vision;
+		if (typeof vision === "boolean") {
+			return vision;
+		}
+	}
+
+	return undefined;
+}
+
+/**
  * Extracts context length from a /v1/models entry (top-level or nested metadata).
  * @param entry - Model object from llama-swap.
  * @returns Context window in tokens, or undefined.
@@ -224,9 +249,14 @@ export async function buildModelLimits(
 	entries: OpenAIModelEntry[],
 	config: LlamaSwapConfig,
 	overrides?: Record<string, number>,
-): Promise<{ contextByModel: Map<string, number>; maxTokensByModel: Map<string, number> }> {
+): Promise<{
+	contextByModel: Map<string, number>;
+	maxTokensByModel: Map<string, number>;
+	imageInputByModel: Map<string, boolean>;
+}> {
 	const contextByModel = new Map<string, number>();
 	const maxTokensByModel = new Map<string, number>();
+	const imageInputByModel = new Map<string, boolean>();
 
 	for (const entry of entries) {
 		const fromEntry = extractContextFromModelEntry(entry);
@@ -236,6 +266,10 @@ export async function buildModelLimits(
 		const maxOut = extractMaxTokensFromModelEntry(entry);
 		if (maxOut) {
 			maxTokensByModel.set(entry.id, maxOut);
+		}
+		const imageInput = extractImageInputFromModelEntry(entry);
+		if (imageInput !== undefined) {
+			imageInputByModel.set(entry.id, imageInput);
 		}
 	}
 
@@ -252,7 +286,7 @@ export async function buildModelLimits(
 		}
 	}
 
-	return { contextByModel, maxTokensByModel };
+	return { contextByModel, maxTokensByModel, imageInputByModel };
 }
 
 /**

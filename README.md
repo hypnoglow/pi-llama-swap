@@ -6,6 +6,7 @@ Pi coding agent extension that registers a **llama-swap** provider and discovers
 
 - Injects provider `llama-swap` with models from `GET /v1/models`
 - Resolves per-model context from llama-swap APIs (`/v1/models`, `/running`) with 256K default — see [Context window](#context-window-per-model)
+- Reads image-input support from llama-swap `/v1/models` capabilities without loading models
 - Uses OpenAI Chat Completions API (`openai-completions`) for streaming
 - Reads optional config from `~/.pi/agent/pi-llama-swap.json` to override defaults
 
@@ -81,6 +82,39 @@ Load order: **defaults → `~/.pi/agent/pi-llama-swap.json` → environment vari
 ### Context window (per model)
 
 Context size is auto-detected from llama-swap's `/v1/models` and `/running` endpoints at startup, with a default of **256K** when nothing reports a value. User overrides set via `/llama-swap-set-context-length` take precedence over all auto-detected values.
+
+For immediate discovery before a model is loaded, declare the context in the llama-swap model capabilities. A model-level macro keeps the server command and advertised value in sync:
+
+```yaml
+models:
+  my-model:
+    macros:
+      ctx_size: 32768
+    capabilities:
+      context: ${ctx_size}
+    cmd: |
+      llama-server
+      --port ${PORT}
+      --model /path/to/model.gguf
+      --ctx-size ${ctx_size}
+```
+
+llama-swap exposes this value as `context_length` in `/v1/models`, so the extension can use it without starting the model. For already-running models, `/running` and the upstream `/props` endpoint provide the actual `n_ctx` as a fallback.
+
+### Image input
+
+Recent llama-swap versions can advertise input modalities for unloaded models:
+
+```yaml
+models:
+  my-vision-model:
+    capabilities:
+      in: [text, image]
+      out: [text]
+    cmd: llama-server --port ${PORT} --model /path/to/model.gguf
+```
+
+The extension reads `architecture.input_modalities` from `/v1/models`. Explicit `[text]` models are registered as text-only, while `[text, image]` models accept images. When capabilities are absent, image input remains enabled for compatibility with older llama-swap configurations.
 
 ```bash
 # Restrict permissions when storing API keys

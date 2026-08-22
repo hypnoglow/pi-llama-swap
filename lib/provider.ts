@@ -25,23 +25,26 @@ let hasRegisteredProvider = false;
  * @param entries - Models from GET /v1/models.
  * @param contextByModel - Resolved context window per model id.
  * @param maxTokensByModel - Resolved max output tokens per model id.
+ * @param imageInputByModel - Explicit image-input support reported by GET /v1/models.
  * @returns Pi-compatible model configs.
  */
 export function mapOpenAIModelsToPi(
 	entries: OpenAIModelEntry[],
 	contextByModel: Map<string, number>,
 	maxTokensByModel: Map<string, number>,
+	imageInputByModel: Map<string, boolean>,
 ): ProviderModelConfig[] {
 	return entries.map((model) => {
 		const contextWindow = resolveContextWindow(model.id, contextByModel);
 		const maxTokens = resolveMaxTokens(model.id, maxTokensByModel, contextWindow);
 		const name = typeof model.name === "string" && model.name.length > 0 ? model.name : model.id;
+		const supportsImageInput = imageInputByModel.get(model.id) ?? true;
 
 		return {
 			id: model.id,
 			name,
 			reasoning: false,
-			input: ["text", "image"] as ("text" | "image")[],
+			input: (supportsImageInput ? ["text", "image"] : ["text"]) as ("text" | "image")[],
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 			contextWindow,
 			maxTokens,
@@ -96,8 +99,12 @@ export async function refreshProvider(
 
 	try {
 		const entries = await fetchModels(baseUrl, config.apiKey);
-		const { contextByModel, maxTokensByModel } = await buildModelLimits(entries, config, config.contextOverrides);
-		const models = mapOpenAIModelsToPi(entries, contextByModel, maxTokensByModel);
+		const { contextByModel, maxTokensByModel, imageInputByModel } = await buildModelLimits(
+			entries,
+			config,
+			config.contextOverrides,
+		);
+		const models = mapOpenAIModelsToPi(entries, contextByModel, maxTokensByModel, imageInputByModel);
 
 		if (hasRegisteredProvider) {
 			pi.unregisterProvider(PROVIDER_ID);
