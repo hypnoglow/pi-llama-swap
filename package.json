@@ -1,16 +1,25 @@
 {
-  "name": "@danielmeneses/pi-llama-swap",
-  "version": "0.1.2",
+  "name": "@hypnoglow/pi-llama-swap",
+  "version": "0.2.0",
   "description": "Pi extension: llama-swap provider with dynamic model discovery",
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
-    "test": "node --test --experimental-strip-types test/*.test.ts"
+    "test": "node --test --experimental-strip-types --import ./test/register-loader.mjs test/*.test.ts"
   },
   "pi": {
     "extensions": [
       "./index.ts"
     ]
+  },
+  "files": [
+    "index.ts",
+    "lib",
+    "README.md",
+    "LICENSE"
+  ],
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^0.84.2",
@@ -24,22 +33,22 @@
   "directories": {
     "lib": "lib"
   },
-  "dependencies": {
-    "undici-types": "^6.21.0"
-  },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/danielmeneses/pi-llama-swap.git"
+    "url": "git+https://github.com/hypnoglow/pi-llama-swap.git"
   },
   "keywords": [
     "pi-extension",
     "pi-package",
     "pi"
   ],
-  "author": "Daniel Meneses",
+  "author": "Igor Zibarev",
   "license": "Apache-2.0",
-  "bugs": {
-    "url": "https://github.com/danielmeneses/pi-llama-swap/issues"
+  "publishConfig": {
+    "access": "public"
   },
-  "homepage": "https://github.com/danielmeneses/pi-llama-swap#readme"
+  "bugs": {
+    "url": "https://github.com/hypnoglow/pi-llama-swap/issues"
+  },
+  "homepage": "https://github.com/hypnoglow/pi-llama-swap#readme"
 }

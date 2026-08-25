@@ -1,10 +1,10 @@
 # pi-llama-swap
 
-`pi-llama-swap` is a [Pi](https://pi.dev) extension that exposes a running [llama-swap](https://github.com/mostlygeek/llama-swap) instance as a dynamic Pi provider.
+`@hypnoglow/pi-llama-swap` is a [Pi](https://pi.dev) extension that exposes a running [llama-swap](https://github.com/mostlygeek/llama-swap) instance as a dynamic Pi provider.
 
 It discovers the models advertised by llama-swap, maps their capabilities to Pi, and sends chat requests through the OpenAI-compatible Chat Completions API. llama-swap remains responsible for starting, stopping, and swapping the underlying inference servers.
 
-This is a substantially reworked fork of [danielmeneses/pi-llama-swap](https://github.com/danielmeneses/pi-llama-swap). See [project status](#status) for the differences from the upstream project and credits.
+This is an independently published package and a substantially reworked fork of [danielmeneses/pi-llama-swap](https://github.com/danielmeneses/pi-llama-swap). It keeps the `llama-swap` provider ID and configuration format for drop-in migration. See [project status](#status) for the differences from the upstream project and credits.
 
 ## Table of Contents
 
@@ -13,8 +13,11 @@ This is a substantially reworked fork of [danielmeneses/pi-llama-swap](https://g
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
   - [Configure llama-swap](#1-configure-llama-swap)
-  - [Load the extension in Pi](#2-load-the-extension-in-pi)
+  - [Install the package](#2-install-the-package)
   - [Select a model](#3-select-a-model)
+- [Installation](#installation)
+  - [Upgrade](#upgrade)
+  - [Migration](#migration)
 - [Configuration](#configuration)
   - [Defaults](#defaults)
   - [Config file](#config-file)
@@ -76,6 +79,7 @@ In Pi, a discovered model is selected as `llama-swap/<model-id>` through `/model
 - Node.js 22.19 or newer.
 - A reachable llama-swap server.
 - An OpenAI-compatible upstream server for each model configured in llama-swap, such as `llama-server`.
+- If llama-swap authentication is enabled, an API key configured in both llama-swap and this extension.
 
 ## Quick start
 
@@ -126,35 +130,90 @@ curl --fail http://127.0.0.1:8080/running
 
 The first command must return a JSON object with a `data` array containing `Qwen3.8 27B Q4_K_M - Thinking`.
 
-### 2. Load the extension in Pi
+### 2. Install the package
 
-For a persistent installation from Git (recommended):
+For the recommended npm installation:
 
 ```bash
-pi install git:github.com/hypnoglow/pi-llama-swap
+pi install npm:@hypnoglow/pi-llama-swap
 pi
 ```
-
-For a checkout, load it for one Pi run:
-
-```bash
-git clone https://github.com/hypnoglow/pi-llama-swap.git
-cd pi-llama-swap
-npm install
-pi -e .
-```
-
-Pi packages run with the same system permissions as Pi itself. Install only a source you trust. See Pi's [package documentation](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md) for project-local installs, pinned refs, updates, and package filtering.
 
 ### 3. Select a model
 
 Inside Pi, run `/model` and select the model under the `llama-swap` provider. The first request for an unloaded model can take longer because llama-swap starts the upstream process before forwarding the request.
 
-For a non-interactive check from a checkout:
+## Installation
+
+Install the published npm package:
 
 ```bash
-pi -e . --list-models | grep llama-swap
+pi install npm:@hypnoglow/pi-llama-swap
 ```
+
+Or install from Git:
+
+```bash
+pi install git:github.com/hypnoglow/pi-llama-swap
+```
+
+Or install a local checkout:
+
+```bash
+git clone https://github.com/hypnoglow/pi-llama-swap.git
+cd pi-llama-swap
+npm install
+pi install .
+```
+
+Pi packages run with the same system permissions as Pi itself. Install only a source you trust. See Pi's [package documentation](https://pi.dev/docs/latest/packages) for project-local installs, pinned refs, updates, and package filtering.
+
+### Upgrade
+
+Upgrade an npm installation:
+
+```bash
+pi update npm:@hypnoglow/pi-llama-swap
+```
+
+Upgrade a Git installation:
+
+```bash
+pi update git:github.com/hypnoglow/pi-llama-swap
+```
+
+For a local checkout, update the repository and reinstall its dependencies:
+
+```bash
+git pull --ff-only
+npm install
+```
+
+Restart or reload Pi after upgrading. Pinned npm versions and Git refs stay pinned until you explicitly install a different version or ref.
+
+### Migration
+
+The original package and this fork use the same `llama-swap` provider ID and configuration format. Do not load them together: remove the currently installed source before installing the other package. Use `pi list` to see the exact source recorded in Pi settings.
+
+Both directions preserve the connection settings in `~/.pi/agent/pi-llama-swap.json` and the `LLAMA_SWAP_URL`, `LLAMA_SWAP_PORT`, and `LLAMA_SWAP_API_KEY` environment variables. The implementation and feature sets are not identical; review [project status](#status) when switching back to upstream.
+
+To migrate from the original package to this fork, remove the current source and install the fork. For an npm installation:
+
+```bash
+pi remove npm:@danielmeneses/pi-llama-swap
+pi install npm:@hypnoglow/pi-llama-swap
+```
+
+For a Git installation, remove `git:github.com/danielmeneses/pi-llama-swap` instead. For a local checkout, remove the exact path shown by `pi list`.
+
+To migrate from this fork back to the original package, use the reverse commands. For an npm installation:
+
+```bash
+pi remove npm:@hypnoglow/pi-llama-swap
+pi install npm:@danielmeneses/pi-llama-swap
+```
+
+If this fork was installed from Git, remove `git:github.com/hypnoglow/pi-llama-swap` instead. For a local checkout, remove the exact path shown by `pi list`.
 
 ## Configuration
 
