@@ -8,6 +8,7 @@ import type { OpenAIModelEntry } from "./types.js";
 
 const QWEN38_FORMAT = "qwen3.8";
 const QWEN38_LEVELS = ["low", "medium", "xhigh"] as const;
+const QWEN36_FORMAT = "qwen3.6";
 
 type Qwen38Level = (typeof QWEN38_LEVELS)[number];
 type ReasoningModelConfig = Pick<ProviderModelConfig, "reasoning" | "thinkingLevelMap" | "compat">;
@@ -52,6 +53,29 @@ export function resolveReasoningModelConfig(entry: OpenAIModelEntry): ReasoningM
 	if (llamaSwapMetadata?.type !== "model") return undefined;
 
 	const reasoning = getReasoningMetadata(entry);
+	if (reasoning?.format === QWEN36_FORMAT) {
+		if ("levels" in reasoning) return undefined;
+
+		return {
+			reasoning: true,
+			thinkingLevelMap: {
+				minimal: null,
+				low: null,
+				medium: "medium",
+				high: null,
+				xhigh: null,
+				max: null,
+			},
+			compat: {
+				// Qwen3.6 has a boolean thinking switch and does not support reasoning_effort.
+				// Pi has no separate "on" level, so medium is the canonical enabled label.
+				supportsDeveloperRole: true,
+				supportsReasoningEffort: false,
+				thinkingFormat: "qwen-chat-template",
+			},
+		};
+	}
+
 	if (reasoning?.format !== QWEN38_FORMAT) return undefined;
 
 	const levels = parseQwen38Levels(reasoning.levels);

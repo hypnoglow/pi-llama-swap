@@ -28,6 +28,8 @@ This is an independently published package and a substantially reworked fork of 
   - [Capabilities](#capabilities)
     - [Image input](#image-input)
     - [Reasoning](#reasoning)
+      - [Qwen3.6](#qwen36)
+      - [Qwen3.8](#qwen38)
 - [Troubleshooting](#troubleshooting)
 - [Development](#development)
 - [Status](#status)
@@ -40,7 +42,7 @@ This is an independently published package and a substantially reworked fork of 
 - **Capability mapping** — Maps llama-swap metadata to Pi model settings such as context window, maximum output tokens, and image input.
 - **Runtime context detection** — Reads the actual context size of running upstream servers through `/running` and `/props`, with safe fallbacks when metadata is unavailable.
 - **Vision model support** — Recognizes text and image input modalities advertised by llama-swap.
-- **Reasoning controls** — Supports opt-in Qwen3.8 reasoning metadata and exposes the declared reasoning levels in Pi.
+- **Reasoning controls** — Supports Qwen3.6 and Qwen3.8 reasoning controls from explicit model metadata.
 - **Flexible configuration** — Supports default settings, a user config file, and environment variable overrides for remote servers and API keys.
 
 The extension does not download models, start llama-swap, or manage llama-swap's YAML configuration. llama-swap remains responsible for model routing and for starting, stopping, and swapping upstream inference servers.
@@ -350,6 +352,22 @@ llama-swap exposes this as `architecture.input_modalities` in `/v1/models`, whic
 
 #### Reasoning
 
+##### Qwen3.6
+
+Qwen3.6 has a boolean thinking control rather than reasoning-effort levels. Thinking is enabled by default and can be disabled with `chat_template_kwargs.enable_thinking: false`. Mark a configured base model with the explicit `qwen3.6` format:
+
+```yaml
+models:
+  "Qwen3.6 35B A3B Q4_K_M":
+    metadata:
+      reasoning:
+        format: qwen3.6
+```
+
+Pi maps this format to `qwen-chat-template`, which sends `enable_thinking` and `preserve_thinking` without `reasoning_effort`. Because Pi has no separate `on` level, the extension restricts the thinking picker to `off` and `medium`; `medium` is the canonical enabled label and uses the model's default thinking behavior. Do not add a `levels` list to Qwen3.6 metadata, and keep its sampling parameters in llama-swap. Aliases are not required just to toggle thinking.
+
+##### Qwen3.8
+
 Reasoning support has been tested with Qwen3.8. Keep sampling profiles in llama-swap and declare the thinking model's capability:
 
 ```yaml
@@ -459,6 +477,7 @@ The original purpose remains the same: discover models from a running llama-swap
 Here is a list of the major differences from the upstream project:
 
 - **Added:** Qwen3.8 reasoning support with tested `low`, `medium`, and `xhigh` levels, including separate non-reasoning aliases.
+- **Added:** Explicit Qwen3.6 thinking support through the local Qwen chat-template control.
 - **Added:** Explicit image-input capability discovery from llama-swap model metadata.
 - **Added:** Bounded discovery requests with a shared JSON transport, authentication headers, timeout handling, and clearer HTTP/JSON errors.
 - **Added:** Stricter configuration parsing and normalization for config-file and environment-variable values.

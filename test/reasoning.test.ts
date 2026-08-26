@@ -43,6 +43,27 @@ test("maps explicit Qwen3.8 levels for configured models", () => {
 	});
 });
 
+test("maps explicit Qwen3.6 metadata to off and medium", () => {
+	const config = resolveReasoningModelConfig(modelEntry({ format: "qwen3.6" }));
+
+	assert.deepEqual(config, {
+		reasoning: true,
+		thinkingLevelMap: {
+			minimal: null,
+			low: null,
+			medium: "medium",
+			high: null,
+			xhigh: null,
+			max: null,
+		},
+		compat: {
+			supportsDeveloperRole: true,
+			supportsReasoningEffort: false,
+			thinkingFormat: "qwen-chat-template",
+		},
+	});
+});
+
 test("keeps aliases non-reasoning even when llama-swap copies metadata", () => {
 	const config = resolveReasoningModelConfig(
 		modelEntry({ format: "qwen3.8", levels: ["low", "medium", "xhigh"] }, "alias"),
@@ -79,6 +100,7 @@ test("rejects missing, unknown, and malformed capability metadata", () => {
 		modelEntry({ format: "qwen3.8", levels: [] }),
 		modelEntry({ format: "qwen3.8", levels: ["high"] }),
 		modelEntry({ format: "qwen3.8", levels: "low" }),
+		modelEntry({ format: "qwen3.6", levels: ["low"] }),
 	];
 
 	for (const entry of cases) {
