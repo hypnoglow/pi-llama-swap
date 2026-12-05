@@ -93,6 +93,65 @@ test("supports reasoning metadata at the configured top-level path", () => {
 	});
 });
 
+test("maps Qwen4 levels including off", () => {
+	const config = resolveReasoningModelConfig(
+		modelEntry({ format: "qwen4", levels: ["off", "low", "high", "xhigh"] }),
+	);
+
+	assert.deepEqual(config, {
+		reasoning: true,
+		thinkingLevelMap: {
+			off: "off",
+			minimal: null,
+			low: "low",
+			medium: null,
+			high: "high",
+			xhigh: "xhigh",
+			max: null,
+		},
+		compat: {
+			thinkingFormat: "chat-template",
+			chatTemplateKwargs: {
+				enable_thinking: { $var: "thinking.enabled" },
+				reasoning_effort: { $var: "thinking.effort", omitWhenOff: true },
+				preserve_thinking: true,
+			},
+		},
+	});
+});
+
+test("hides undeclared Qwen4 levels and never exposes medium", () => {
+	const config = resolveReasoningModelConfig(
+		modelEntry({ format: "qwen4", levels: ["low", "xhigh"] }),
+	);
+
+	assert.deepEqual(config?.thinkingLevelMap, {
+		off: null,
+		minimal: null,
+		low: "low",
+		medium: null,
+		high: null,
+		xhigh: "xhigh",
+		max: null,
+	});
+});
+
+test("rejects Qwen4 levels the chat template does not accept", () => {
+	const cases: OpenAIModelEntry[] = [
+		modelEntry({ format: "qwen4", levels: ["medium"] }),
+		modelEntry({ format: "qwen4", levels: ["minimal"] }),
+		modelEntry({ format: "qwen4", levels: ["max"] }),
+		modelEntry({ format: "qwen4", levels: ["low", "medium", "xhigh"] }),
+		modelEntry({ format: "qwen4", levels: [] }),
+		modelEntry({ format: "qwen4" }),
+		modelEntry({ format: "qwen4", levels: "low" }),
+	];
+
+	for (const entry of cases) {
+		assert.equal(resolveReasoningModelConfig(entry), undefined, JSON.stringify(entry));
+	}
+});
+
 test("rejects missing, unknown, and malformed capability metadata", () => {
 	const cases: OpenAIModelEntry[] = [
 		{ id: "missing", meta: { llamaswap: { type: "model" } } },

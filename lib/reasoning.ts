@@ -9,8 +9,9 @@ import type { OpenAIModelEntry } from "./types.js";
 const QWEN38_FORMAT = "qwen3.8";
 const QWEN38_LEVELS = ["low", "medium", "xhigh"] as const;
 const QWEN36_FORMAT = "qwen3.6";
+const QWEN4_FORMAT = "qwen4";
+const QWEN4_LEVELS = ["off", "low", "high", "xhigh"] as const;
 
-type Qwen38Level = (typeof QWEN38_LEVELS)[number];
 type ReasoningModelConfig = Pick<ProviderModelConfig, "reasoning" | "thinkingLevelMap" | "compat">;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -28,15 +29,15 @@ function getReasoningMetadata(entry: OpenAIModelEntry): Record<string, unknown> 
 	return isRecord(value) ? value : undefined;
 }
 
-function parseQwen38Levels(value: unknown): Set<Qwen38Level> | undefined {
+function parseReasoningLevels<T extends string>(value: unknown, allowed: readonly T[]): Set<T> | undefined {
 	if (!Array.isArray(value) || value.length === 0) return undefined;
 
-	const levels = new Set<Qwen38Level>();
+	const levels = new Set<T>();
 	for (const level of value) {
-		if (typeof level !== "string" || !QWEN38_LEVELS.includes(level as Qwen38Level)) {
+		if (typeof level !== "string" || !allowed.includes(level as T)) {
 			return undefined;
 		}
-		levels.add(level as Qwen38Level);
+		levels.add(level as T);
 	}
 
 	return levels;
@@ -76,9 +77,36 @@ export function resolveReasoningModelConfig(entry: OpenAIModelEntry): ReasoningM
 		};
 	}
 
+	if (reasoning?.format === QWEN4_FORMAT) {
+		const levels = parseReasoningLevels(reasoning.levels, QWEN4_LEVELS);
+		if (!levels) return undefined;
+
+		return {
+			reasoning: true,
+			thinkingLevelMap: {
+				// The Qwen4 template accepts reasoning_effort "off" and rejects "medium".
+				off: levels.has("off") ? "off" : null,
+				minimal: null,
+				low: levels.has("low") ? "low" : null,
+				medium: null,
+				high: levels.has("high") ? "high" : null,
+				xhigh: levels.has("xhigh") ? "xhigh" : null,
+				max: null,
+			},
+			compat: {
+				thinkingFormat: "chat-template",
+				chatTemplateKwargs: {
+					enable_thinking: { $var: "thinking.enabled" },
+					reasoning_effort: { $var: "thinking.effort", omitWhenOff: true },
+					preserve_thinking: true,
+				},
+			},
+		};
+	}
+
 	if (reasoning?.format !== QWEN38_FORMAT) return undefined;
 
-	const levels = parseQwen38Levels(reasoning.levels);
+	const levels = parseReasoningLevels(reasoning.levels, QWEN38_LEVELS);
 	if (!levels) return undefined;
 
 	return {
