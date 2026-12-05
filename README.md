@@ -42,7 +42,7 @@ This is an independently published package and a substantially reworked fork of 
 - **Capability mapping** — Maps llama-swap metadata to Pi model settings such as context window, maximum output tokens, and image input.
 - **Runtime context detection** — Reads the actual context size of running upstream servers through `/running` and `/props`, with safe fallbacks when metadata is unavailable.
 - **Vision model support** — Recognizes text and image input modalities advertised by llama-swap.
-- **Reasoning controls** — Supports Qwen3.6 and Qwen3.8 reasoning controls from explicit model metadata.
+- **Reasoning controls** — Supports Qwen3.6, Qwen3.8, and Qwen4 reasoning controls from explicit model metadata.
 - **Flexible configuration** — Supports default settings, a user config file, and environment variable overrides for remote servers and API keys.
 
 The extension does not download models, start llama-swap, or manage llama-swap's YAML configuration. llama-swap remains responsible for model routing and for starting, stopping, and swapping upstream inference servers.
@@ -419,6 +419,22 @@ models:
 
 `includeAliasesInList: true` is needed if the generated alias should appear in Pi's model picker. The base model is registered with Pi reasoning controls for the declared levels. The `Qwen3.8 27B Q4_K_M - Instruct` alias remains a non-reasoning Pi model, while llama-swap applies its alias-specific request parameters. Unknown formats, malformed level lists, missing metadata, and aliases are treated as non-reasoning.
 
+##### Qwen4
+
+The Qwen4 chat template uses a different effort set than Qwen3.8: `reasoning_effort` accepts `off`, `low`, `high`, and `xhigh`, and rejects `medium`. Declare the `qwen4` format with the supported levels:
+
+```yaml
+models:
+  "Qwen4 35B A3B":
+    metadata:
+      output_length: 131072
+      reasoning:
+        format: qwen4
+        levels: [off, low, high, xhigh]
+```
+
+Pi sends `enable_thinking`, `reasoning_effort`, and `preserve_thinking` as `chat_template_kwargs`. Declaring `off` adds `off` to the thinking picker; selecting it sends `enable_thinking: false` without `reasoning_effort`. Other levels send `enable_thinking: true` with the declared effort. `medium` stays unavailable because the Qwen4 template rejects it. Omit `off` from `levels` to keep thinking always on, as with Qwen3.8.
+
 The extension only maps reasoning metadata and does not store, invent, or modify sampling parameters.
 
 ## Troubleshooting
@@ -477,6 +493,7 @@ The original purpose remains the same: discover models from a running llama-swap
 Here is a list of the major differences from the upstream project:
 
 - **Added:** Qwen3.8 reasoning support with tested `low`, `medium`, and `xhigh` levels, including separate non-reasoning aliases.
+- **Added:** Qwen4 reasoning support with `off`, `low`, `high`, and `xhigh` levels through the `qwen4` metadata format.
 - **Added:** Explicit Qwen3.6 thinking support through the local Qwen chat-template control.
 - **Added:** Explicit image-input capability discovery from llama-swap model metadata.
 - **Added:** Bounded discovery requests with a shared JSON transport, authentication headers, timeout handling, and clearer HTTP/JSON errors.
