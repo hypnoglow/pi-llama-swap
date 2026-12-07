@@ -90,7 +90,7 @@ In Pi, a discovered model is selected as `llama-swap/<model-id>` through `/model
 Create a `config.yaml`. This example uses the Qwen3.8 27B Q4_K_M thinking profile; adjust the quantization and runtime flags for your hardware.
 
 ```yaml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/mostlygeek/llama-swap/main/config-schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mostlygeek/llama-swap/main/docs/config-schema.json
 
 models:
   "Qwen3.8 27B Q4_K_M - Thinking":
@@ -115,7 +115,7 @@ models:
       --cache-type-v q8_0
 ```
 
-`capabilities.context` tells clients the supported context window before the model is loaded. Keep it consistent with `--ctx-size` when possible. The official [llama-swap configuration reference](https://github.com/mostlygeek/llama-swap/blob/main/docs/configuration.md) contains the complete schema and examples for groups, aliases, filters, profiles, and other features.
+`capabilities.context` tells clients the supported context window before the model is loaded. Keep it consistent with `--ctx-size` when possible. The official [llama-swap configuration reference](https://github.com/mostlygeek/llama-swap/blob/main/docs/kb/guides/configuration/configuration-overview.md) contains the complete schema and examples for groups, aliases, filters, profiles, and other features.
 
 Start llama-swap on a local address:
 
